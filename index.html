@@ -19,7 +19,7 @@
     box-shadow: 0 0 40px rgba(120, 200, 120, .18);
   }
   #hud {
-    position: absolute; top: 8px; left: 12px; right: 50px;
+    position: absolute; top: 8px; left: 12px; right: 88px;
     display: flex; justify-content: space-between;
     color: #cfe8cf; font-size: 14px; pointer-events: none; text-shadow: 0 1px 3px #000;
   }
@@ -28,6 +28,12 @@
     background: rgba(255,255,255,.12); border: none; border-radius: 6px;
     color: #fff; font-size: 15px; width: 32px; height: 28px; cursor: pointer;
   }
+  #godBtn {
+    position: absolute; top: 5px; right: 46px;
+    background: rgba(255,255,255,.12); border: none; border-radius: 6px;
+    color: #fff; font-size: 13px; height: 28px; padding: 0 7px; cursor: pointer;
+  }
+  #godBtn.on { background: rgba(110,230,160,.5); }
 </style>
 </head>
 <body>
@@ -38,6 +44,7 @@
     <span id="best">最高 0</span>
     <span id="lives">❤❤❤</span>
   </div>
+  <button id="godBtn" title="无敌模式">🛡</button>
   <button id="muteBtn" title="静音 (M)">🔊</button>
 </div>
 <script>
@@ -90,6 +97,16 @@
   };
   function toggleMute() { muted = !muted; $mute.textContent = muted ? '🔇' : '🔊'; }
   $mute.addEventListener('click', e => { e.stopPropagation(); initAudio(); toggleMute(); });
+
+  // ---------- 无敌模式 ----------
+  const $god = document.getElementById('godBtn');
+  let god = localStorage.getItem('tkGod') === '1';
+  function paintGod() { $god.classList.toggle('on', god); $god.textContent = god ? '🛡ON' : '🛡'; }
+  $god.addEventListener('click', e => {
+    e.stopPropagation(); god = !god;
+    localStorage.setItem('tkGod', god ? '1' : '0'); paintGod();
+  });
+  paintGod();
 
   // ---------- 地图 ----------
   const TILE = 20, COLS = W / TILE, ROWS = H / TILE;   // 27 x 30
@@ -233,6 +250,7 @@
   }
 
   function hitPlayer() {
+    if (god) { explode(player.x, player.y, '#8affc3', 8, .8); sfx.hit(); return; }
     if (player.inv > 0) return;
     player.lives--; player.inv = 120; shake = 14;
     explode(player.x, player.y, '#6fb7ff', 24, 1.3); sfx.hurt(); updateHud();
@@ -469,6 +487,10 @@
 
     if (state === ST_PLAY || state === ST_WIN || state === ST_OVER)
       drawTank(player.x, player.y, player.s, player.dir, '#3d8fe0', '#2a5f9e', player.inv > 0);
+    if (god && state === ST_PLAY) {
+      ctx.strokeStyle = 'rgba(120,255,190,.6)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(player.x, player.y, 26, 0, 6.29); ctx.stroke();
+    }
 
     for (const p of particles) {
       ctx.globalAlpha = Math.max(0, p.life / 36);
@@ -497,7 +519,8 @@
       ctx.fillText('Boss 血量一半后进入狂暴：加速 + 环形弹幕', W / 2, 312);
       ctx.fillText('两圈友军小兵环绕您掩护开火，还能替您挡炮弹', W / 2, 338);
       ctx.fillText('无尽波次：打完一波，下一波小Boss直接顶上', W / 2, 364);
-      ctx.fillText('P 暂停 · M 静音', W / 2, 390);
+      ctx.fillText('🛡 按钮 = 无敌模式（再点一次关闭）', W / 2, 390);
+      ctx.fillText('P 暂停 · M 静音', W / 2, 416);
       ctx.fillStyle = '#ffe08a'; ctx.font = 'bold 20px sans-serif';
       if (Math.floor(frame / 30) % 2 === 0) ctx.fillText('点击 或 按空格开战', W / 2, 430);
     } else if (state === ST_WIN || state === ST_OVER) {
@@ -514,7 +537,7 @@
         ctx.fillText('🏆 新纪录！', W / 2, 314);
       }
       ctx.fillStyle = '#9db4c8'; ctx.font = '18px sans-serif';
-      if (Math.floor(frame / 30) % 2 === 0) ctx.fillText('点击 或 按空格再来一局', W / 2, 380);
+      if (Math.floor(frame / 30) % 2 === 0) ctx.fillText('点击 或 按空格再来一局', W / 2, 452);
     } else if (paused) {
       ctx.fillStyle = 'rgba(10,14,18,.6)'; ctx.fillRect(0, 0, W, H);
       ctx.fillStyle = '#fff'; ctx.font = 'bold 32px sans-serif';
