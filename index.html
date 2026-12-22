@@ -117,8 +117,31 @@
 
   const player = { x: 13.5 * TILE, y: 28 * TILE, s: 34, speed: 2.7, dir: -Math.PI / 2,
                    lives: 3, inv: 0, cd: 0 };
-  const boss = { x: 13.5 * TILE, y: 1.5 * TILE, s: 50, speed: 1.05, dir: Math.PI / 2,
-                 hp: 30, maxHp: 30, cd: 100, burstCd: 240, think: 0, tdir: null };
+  let bosses = [];            // 本波 Boss（主Boss/小Boss，一波可多个）
+  let wave = 0, waveBanner = 0;
+  const BOSS_MINI_S = 38;     // 小Boss尺寸
+  function makeBoss(x, y, s, hp) {
+    return { x, y, s, speed: s > 40 ? 1.05 : 1.2, dir: Math.PI / 2,
+             hp, maxHp: hp, cd: 60 + Math.floor(Math.random() * 60), burstCd: 240,
+             think: 0, tdir: null, mini: s <= BOSS_MINI_S };
+  }
+  function nearestBoss(x, y) {
+    let tb = null, bd = 1e18;
+    for (const b of bosses) { const d = (b.x - x) * (b.x - x) + (b.y - y) * (b.y - y); if (d < bd) { bd = d; tb = b; } }
+    return tb;
+  }
+  function nextWave() {
+    wave++; waveBanner = 120;
+    bosses = [];
+    if (wave === 1) {
+      bosses.push(makeBoss(13.5 * TILE, 1.5 * TILE, 50, 30));      // 第1波：主Boss
+    } else {
+      const n = Math.min(wave, 4);                                 // 之后每波多个小Boss（最多4个同场）
+      const hp = 20 + 2 * wave;                                    // 小Boss血量随波次成长
+      for (let i = 0; i < n; i++)
+        bosses.push(makeBoss((W / (n + 1)) * (i + 1), 1.5 * TILE + (i % 2) * 30, BOSS_MINI_S, hp));
+    }
+  }
   let bullets = [], eBullets = [], particles = [];
 
   // ---------- 可调参数（友军小兵） ----------
@@ -163,7 +186,7 @@
     bullets = []; eBullets = []; particles = [];
     buildMap(); buildAllies(); spin = 0;
     player.x = 13.5 * TILE; player.y = 28 * TILE; player.lives = 3; player.inv = 90; player.dir = -Math.PI / 2; player.cd = 0;
-    boss.x = 13.5 * TILE; boss.y = 1.5 * TILE; boss.hp = boss.maxHp; boss.cd = 100; boss.burstCd = 240; boss.tdir = null; boss.think = 0;
+    wave = 0; waveBanner = 0; nextWave();
     updateHud();
   }
   function updateHud() {
@@ -171,13 +194,9 @@
     $best.textContent = '最高 ' + best;
     $lives.textContent = '❤'.repeat(Math.max(0, player.lives));
   }
-  function finish(win) {
-    state = win ? ST_WIN : ST_OVER;
-    if (win) {
-      const timeBonus = Math.max(0, 300 - Math.floor((Date.now() - startTs) / 1000));
-      score += 500 + player.lives * 100 + timeBonus;
-      sfx.win();
-    } else sfx.lose();
+  function finish() {
+    state = ST_OVER;
+    sfx.lose();
     if (score > best) { best = score; localStorage.setItem('tankBossBest', best); }
     updateHud();
   }
@@ -215,13 +234,13 @@
     if (player.inv > 0) return;
     player.lives--; player.inv = 120; shake = 14;
     explode(player.x, player.y, '#6fb7ff', 24, 1.3); sfx.hurt(); updateHud();
-    if (player.lives <= 0) finish(false);
+    if (player.lives <= 0) finish();
     else { player.x = 13.5 * TILE; player.y = 28 * TILE; player.inv = 120; }
   }
 
   function update() {
     frame++;
-    window.__fr = frame; window.__st = state;
+    window.__fr = frame; window.__st = state; window.__w = wave; window.__bn = bosses.length;
     if (state !== ST_PLAY || paused) return;
 
     // ---- 玩家移动 ----
@@ -259,45 +278,50 @@
       al.y = Math.max(12, Math.min(H - 12, player.y + Math.sin(a) * al.r));
       if (--al.cd <= 0) {
         al.cd = ALLY_CD[0] + Math.random() * (ALLY_CD[1] - ALLY_CD[0]);
-        const aim = Math.atan2(boss.y - al.y, boss.x - al.x);
-        bullets.push({ x: al.x, y: al.y, vx: Math.cos(aim) * ALLY_BULLET_V,
-                       vy: Math.sin(aim) * ALLY_BULLET_V, own: 'a' });
+        const tgt = nearestBoss(al.x, al.y);
+        if (tgt) {
+          const aim = Math.atan2(tgt.y - al.y, tgt.x - al.x);
+          bullets.push({ x: al.x, y: al.y, vx: Math.cos(aim) * ALLY_BULLET_V,
+                         vy: Math.sin(aim) * ALLY_BULLET_V, own: 'a' });
+        }
       }
     }
 
-    // ---- Boss AI ----
-    const enraged = boss.hp <= boss.maxHp / 2;
-    boss.think--;
-    if (boss.think <= 0 || !boss.tdir) {
-      boss.think = 50 + Math.floor(Math.random() * 60);
-      const ddx = player.x - boss.x, ddy = player.y - boss.y;
-      // 朝玩家方向走，主轴优先，带随机扰动
-      let ang = Math.atan2(ddy, ddx) + (Math.random() - .5) * 1.2;
-      boss.tdir = ang;
-    }
-    const spd = boss.speed * (enraged ? 1.5 : 1);
-    const moved = moveTank(boss, Math.cos(boss.tdir) * spd, Math.sin(boss.tdir) * spd, true);
-    if (!moved) { boss.tdir = Math.atan2(player.y - boss.y, player.x - boss.x) + (Math.random() - .5) * 2; boss.think = 40; }
-    boss.dir = boss.tdir;
-
-    if (--boss.cd <= 0) {
-      boss.cd = enraged ? 55 : 85;
-      const aim = Math.atan2(player.y - boss.y, player.x - boss.x);
-      const push = a => eBullets.push({ x: boss.x + Math.cos(a) * 30, y: boss.y + Math.sin(a) * 30,
-                                        vx: Math.cos(a) * 3.4, vy: Math.sin(a) * 3.4 });
-      push(aim);
-      if (enraged) { push(aim - .3); push(aim + .3); }
-      beep(160, .08, 'square', .03, 80);
-    }
-    if (enraged && --boss.burstCd <= 0) {   // 狂暴期环形弹幕
-      boss.burstCd = 260;
-      for (let i = 0; i < 8; i++) {
-        const a = i * Math.PI / 4;
-        eBullets.push({ x: boss.x + Math.cos(a) * 30, y: boss.y + Math.sin(a) * 30,
-                        vx: Math.cos(a) * 2.8, vy: Math.sin(a) * 2.8 });
+    // ---- Boss AI（一波多个） ----
+    if (waveBanner > 0) waveBanner--;
+    for (const boss of bosses) {
+      const enraged = boss.hp <= boss.maxHp / 2;
+      boss.think--;
+      if (boss.think <= 0 || !boss.tdir) {
+        boss.think = 50 + Math.floor(Math.random() * 60);
+        boss.tdir = Math.atan2(player.y - boss.y, player.x - boss.x) + (Math.random() - .5) * 1.2;
       }
-      beep(220, .15, 'sawtooth', .05, 110);
+      const spd = boss.speed * (enraged ? 1.5 : 1);
+      const moved = moveTank(boss, Math.cos(boss.tdir) * spd, Math.sin(boss.tdir) * spd, true);
+      if (!moved) { boss.tdir = Math.atan2(player.y - boss.y, player.x - boss.x) + (Math.random() - .5) * 2; boss.think = 40; }
+      boss.dir = boss.tdir;
+
+      if (--boss.cd <= 0) {
+        boss.cd = enraged ? 55 : 85;
+        const aim = Math.atan2(player.y - boss.y, player.x - boss.x);
+        const push = a => eBullets.push({ x: boss.x + Math.cos(a) * boss.s * .6, y: boss.y + Math.sin(a) * boss.s * .6,
+                                          vx: Math.cos(a) * 3.4, vy: Math.sin(a) * 3.4 });
+        push(aim);
+        if (enraged) { push(aim - .3); push(aim + .3); }
+        beep(160, .08, 'square', .03, 80);
+      }
+      if (enraged && --boss.burstCd <= 0) {   // 狂暴期环形弹幕
+        boss.burstCd = 260;
+        for (let i = 0; i < 8; i++) {
+          const a = i * Math.PI / 4;
+          eBullets.push({ x: boss.x + Math.cos(a) * boss.s * .6, y: boss.y + Math.sin(a) * boss.s * .6,
+                          vx: Math.cos(a) * 2.8, vy: Math.sin(a) * 2.8 });
+        }
+        beep(220, .15, 'sawtooth', .05, 110);
+      }
     }
+    // 本波全灭 → 不暂停，直接刷下一波
+    if (!bosses.length) { score += 200; nextWave(); updateHud(); }
     for (const b of eBullets) { b.x += b.vx; b.y += b.vy; }
 
     // ---- 子弹 vs 地图 ----
@@ -311,14 +335,19 @@
     for (const b of bullets) { const r = tileHit(b); if (r) b.dead = true; }
     for (const b of eBullets) { const r = tileHit(b); if (r) b.dead = true; }
 
-    // ---- 玩家子弹 vs Boss ----
+    // ---- 子弹 vs 本波各Boss ----
     for (const b of bullets) {
-      if (!b.dead && Math.abs(b.x - boss.x) < boss.s / 2 + 4 && Math.abs(b.y - boss.y) < boss.s / 2 + 4) {
-        b.dead = true; boss.hp--; score += 5; shake = 3;
-        explode(b.x, b.y, '#ffe08a', 5, .7); sfx.hit(); updateHud();
-        if (boss.hp <= 0) {
-          explode(boss.x, boss.y, '#c05de0', 60, 2.2); explode(boss.x, boss.y, '#ffe08a', 40, 1.6);
-          shake = 22; sfx.bigBoom(); finish(true);
+      if (b.dead) continue;
+      for (const boss of bosses) {
+        if (Math.abs(b.x - boss.x) < boss.s / 2 + 4 && Math.abs(b.y - boss.y) < boss.s / 2 + 4) {
+          b.dead = true; boss.hp--; score += 5; shake = 3;
+          explode(b.x, b.y, '#ffe08a', 5, .7); sfx.hit(); updateHud();
+          if (boss.hp <= 0) {
+            explode(boss.x, boss.y, '#c05de0', 60, 2.2); explode(boss.x, boss.y, '#ffe08a', 40, 1.6);
+            shake = 22; sfx.bigBoom();
+            bosses = bosses.filter(x => x !== boss);
+          }
+          break;
         }
       }
     }
@@ -338,8 +367,10 @@
       }
     }
     // ---- Boss 车身撞玩家 ----
-    if (player.inv <= 0 && Math.abs(boss.x - player.x) < (boss.s + player.s) / 2 - 10 &&
-        Math.abs(boss.y - player.y) < (boss.s + player.s) / 2 - 10) hitPlayer();
+    for (const boss of bosses) {
+      if (player.inv <= 0 && Math.abs(boss.x - player.x) < (boss.s + player.s) / 2 - 10 &&
+          Math.abs(boss.y - player.y) < (boss.s + player.s) / 2 - 10) { hitPlayer(); break; }
+    }
 
     bullets = bullets.filter(b => !b.dead && b.x > -10 && b.x < W + 10 && b.y > -10 && b.y < H + 10);
     eBullets = eBullets.filter(b => !b.dead && b.x > -10 && b.x < W + 10 && b.y > -10 && b.y < H + 10);
@@ -410,15 +441,21 @@
     ctx.fillStyle = '#ff7a7a';
     for (const b of eBullets) { ctx.beginPath(); ctx.arc(b.x, b.y, 5, 0, 6.29); ctx.fill(); }
 
-    drawTank(boss.x, boss.y, boss.s, boss.dir, '#8a3ab0', '#5e2680', false);
-    // Boss 核心发光
-    const glow = .5 + .5 * Math.sin(frame * .1);
-    ctx.fillStyle = 'rgba(255,' + Math.floor(100 + glow * 120) + ',90,.9)';
-    ctx.beginPath(); ctx.arc(boss.x, boss.y, 8 + glow * 2, 0, 6.29); ctx.fill();
+    for (const boss of bosses) {
+      drawTank(boss.x, boss.y, boss.s, boss.dir, boss.mini ? '#a04dc0' : '#8a3ab0', '#5e2680', false);
+      const glow = .5 + .5 * Math.sin(frame * .1);
+      ctx.fillStyle = 'rgba(255,' + Math.floor(100 + glow * 120) + ',90,.9)';
+      ctx.beginPath(); ctx.arc(boss.x, boss.y, (boss.mini ? 6 : 8) + glow * 2, 0, 6.29); ctx.fill();
+      // 每个Boss头顶小血条
+      ctx.fillStyle = 'rgba(0,0,0,.5)'; ctx.fillRect(boss.x - 20, boss.y - boss.s / 2 - 10, 40, 4);
+      ctx.fillStyle = boss.hp <= boss.maxHp / 2 ? '#ff4d4d' : '#c05de0';
+      ctx.fillRect(boss.x - 19, boss.y - boss.s / 2 - 9, 38 * Math.max(0, boss.hp / boss.maxHp), 2);
+    }
 
     for (const al of allies) {           // 友军小兵（绿色）
       if (!al.alive) continue;
-      drawTank(al.x, al.y, 22, Math.atan2(boss.y - al.y, boss.x - al.x), '#6fcf6f', '#3f9e3f', false);
+      const tgt = nearestBoss(al.x, al.y);
+      drawTank(al.x, al.y, 22, tgt ? Math.atan2(tgt.y - al.y, tgt.x - al.x) : 0, '#6fcf6f', '#3f9e3f', false);
     }
 
     if (state === ST_PLAY || state === ST_WIN || state === ST_OVER)
@@ -431,14 +468,11 @@
     ctx.globalAlpha = 1;
     ctx.restore();
 
-    // Boss 血条（顶部）
+    // 波次指示（左下，避开顶部HUD）
     if (state === ST_PLAY) {
-      ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fillRect(W / 2 - 140, 30, 280, 12);
-      const rage = boss.hp <= boss.maxHp / 2;
-      ctx.fillStyle = rage ? '#ff4d4d' : '#c05de0';
-      ctx.fillRect(W / 2 - 138, 32, 276 * Math.max(0, boss.hp / boss.maxHp), 8);
-      ctx.fillStyle = '#f0d0ff'; ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'center';
-      ctx.fillText('BOSS ' + boss.hp + ' / ' + boss.maxHp + (rage ? '（狂暴！）' : ''), W / 2, 26);
+      ctx.fillStyle = '#f0d0ff'; ctx.font = 'bold 13px sans-serif'; ctx.textAlign = 'left';
+      ctx.fillText('WAVE ' + wave + ' · 剩 ' + bosses.length, 12, H - 12);
+      ctx.textAlign = 'center';
     }
 
     ctx.textAlign = 'center';
@@ -453,19 +487,22 @@
       ctx.fillText('击碎砖块找掩体，钢块打不烂', W / 2, 286);
       ctx.fillText('Boss 血量一半后进入狂暴：加速 + 环形弹幕', W / 2, 312);
       ctx.fillText('两圈友军小兵环绕您掩护开火，还能替您挡炮弹', W / 2, 338);
-      ctx.fillText('P 暂停 · M 静音', W / 2, 364);
+      ctx.fillText('无尽波次：打完一波，下一波小Boss直接顶上', W / 2, 364);
+      ctx.fillText('P 暂停 · M 静音', W / 2, 390);
       ctx.fillStyle = '#ffe08a'; ctx.font = 'bold 20px sans-serif';
       if (Math.floor(frame / 30) % 2 === 0) ctx.fillText('点击 或 按空格开战', W / 2, 430);
     } else if (state === ST_WIN || state === ST_OVER) {
       ctx.fillStyle = 'rgba(10,14,18,.8)'; ctx.fillRect(0, 0, W, H);
-      ctx.fillStyle = state === ST_WIN ? '#9fe89f' : '#ff5d5d';
+      ctx.fillStyle = '#ff5d5d';
       ctx.font = 'bold 40px sans-serif';
-      ctx.fillText(state === ST_WIN ? '🎉  Boss 被击毁！' : '坦克被击毁', W / 2, 220);
+      ctx.fillText('坦克被击毁', W / 2, 220);
+      ctx.fillStyle = '#9db4c8'; ctx.font = '18px sans-serif';
+      ctx.fillText('打到 WAVE ' + wave, W / 2, 250);
       ctx.fillStyle = '#fff'; ctx.font = '22px sans-serif';
-      ctx.fillText('得分 ' + score + ' 最高 ' + best, W / 2, 268);
+      ctx.fillText('得分 ' + score + ' 最高 ' + best, W / 2, 282);
       if (score >= best && score > 0) {
         ctx.fillStyle = '#ffe08a'; ctx.font = 'bold 18px sans-serif';
-        ctx.fillText('🏆 新纪录！', W / 2, 302);
+        ctx.fillText('🏆 新纪录！', W / 2, 314);
       }
       ctx.fillStyle = '#9db4c8'; ctx.font = '18px sans-serif';
       if (Math.floor(frame / 30) % 2 === 0) ctx.fillText('点击 或 按空格再来一局', W / 2, 380);
@@ -475,6 +512,16 @@
       ctx.fillText('已暂停', W / 2, H / 2 - 10);
       ctx.font = '16px sans-serif'; ctx.fillStyle = '#9db4c8';
       ctx.fillText('按 P 或点击继续', W / 2, H / 2 + 26);
+    }
+
+    // 波次横幅（不暂停，仅提示）
+    if (state === ST_PLAY && waveBanner > 0 && !paused) {
+      const a = Math.min(1, waveBanner / 40);
+      ctx.globalAlpha = a;
+      ctx.fillStyle = 'rgba(138,58,176,.28)'; ctx.fillRect(0, H / 2 - 130, W, 64);
+      ctx.fillStyle = '#e0b0ff'; ctx.font = 'bold 30px sans-serif';
+      ctx.fillText(wave === 1 ? '⚠ WAVE 1 · 主BOSS ⚠' : '⚠ WAVE ' + wave + ' · ' + bosses.length + ' 个小BOSS ⚠', W / 2, H / 2 - 88);
+      ctx.globalAlpha = 1;
     }
   }
 
