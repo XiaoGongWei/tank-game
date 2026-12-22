@@ -121,6 +121,24 @@
                  hp: 30, maxHp: 30, cd: 100, burstCd: 240, think: 0, tdir: null };
   let bullets = [], eBullets = [], particles = [];
 
+  // ---------- 可调参数（友军小兵） ----------
+  const ALLY_RINGS = [{ n: 6, r: 58 }, { n: 10, r: 95 }];  // 两圈：内圈6个/外圈10个
+  const ALLY_HP = 2;          // 小兵血量（扛Boss几发炮弹）
+  const ALLY_CD = [80, 130];  // 小兵开火间隔（帧）
+  const ALLY_BULLET_V = 6.5;  // 小兵子弹速度
+  const ALLY_RESPAWN = 480;   // 阵亡复活时间（帧，8秒）
+  let spin = 0;               // 环绕公转角度
+  let allies = [];
+  function buildAllies() {
+    allies = [];
+    ALLY_RINGS.forEach((rg, ri) => {
+      for (let i = 0; i < rg.n; i++)
+        allies.push({ ring: ri, r: rg.r, off: i * 6.283 / rg.n, hp: ALLY_HP, alive: true,
+                      rt: 0, cd: 30 + Math.floor(Math.random() * 90), x: 0, y: 0 });
+    });
+  }
+  buildAllies();
+
   const keys = {}; let pointer = null;
   addEventListener('keydown', e => {
     keys[e.code] = true;
@@ -143,7 +161,7 @@
   function startGame() {
     state = ST_PLAY; paused = false; score = 0; frame = 0; shake = 0; startTs = Date.now();
     bullets = []; eBullets = []; particles = [];
-    buildMap();
+    buildMap(); buildAllies(); spin = 0;
     player.x = 13.5 * TILE; player.y = 28 * TILE; player.lives = 3; player.inv = 90; player.dir = -Math.PI / 2; player.cd = 0;
     boss.x = 13.5 * TILE; boss.y = 1.5 * TILE; boss.hp = boss.maxHp; boss.cd = 100; boss.burstCd = 240; boss.tdir = null; boss.think = 0;
     updateHud();
@@ -203,6 +221,7 @@
 
   function update() {
     frame++;
+    window.__fr = frame; window.__st = state;
     if (state !== ST_PLAY || paused) return;
 
     // ---- 玩家移动 ----
@@ -230,6 +249,21 @@
       sfx.shoot();
     }
     for (const b of bullets) { b.x += b.vx; b.y += b.vy; }
+
+    // ---- 友军小兵：环绕玩家公转 + 朝Boss开火 ----
+    spin += 0.004;
+    for (const al of allies) {
+      if (!al.alive) { if (--al.rt <= 0) { al.alive = true; al.hp = ALLY_HP; } continue; }
+      const a = spin * (al.ring === 0 ? 1 : -0.7) + al.off;
+      al.x = Math.max(12, Math.min(W - 12, player.x + Math.cos(a) * al.r));
+      al.y = Math.max(12, Math.min(H - 12, player.y + Math.sin(a) * al.r));
+      if (--al.cd <= 0) {
+        al.cd = ALLY_CD[0] + Math.random() * (ALLY_CD[1] - ALLY_CD[0]);
+        const aim = Math.atan2(boss.y - al.y, boss.x - al.x);
+        bullets.push({ x: al.x, y: al.y, vx: Math.cos(aim) * ALLY_BULLET_V,
+                       vy: Math.sin(aim) * ALLY_BULLET_V, own: 'a' });
+      }
+    }
 
     // ---- Boss AI ----
     const enraged = boss.hp <= boss.maxHp / 2;
@@ -288,8 +322,16 @@
         }
       }
     }
-    // ---- Boss 子弹 vs 玩家 ----
+    // ---- Boss 子弹 vs 小兵（小兵挡弹）/ vs 玩家 ----
     for (const b of eBullets) {
+      if (b.dead) continue;
+      for (const al of allies) {
+        if (al.alive && Math.abs(b.x - al.x) < 12 && Math.abs(b.y - al.y) < 12) {
+          b.dead = true; al.hp--; explode(b.x, b.y, '#9fe89f', 4, .6); sfx.hit();
+          if (al.hp <= 0) { al.alive = false; al.rt = ALLY_RESPAWN; explode(al.x, al.y, '#6fcf6f', 10, 1); sfx.boom(); }
+          break;
+        }
+      }
       if (!b.dead && player.inv <= 0 &&
           Math.abs(b.x - player.x) < player.s / 2 + 3 && Math.abs(b.y - player.y) < player.s / 2 + 3) {
         b.dead = true; hitPlayer();
@@ -361,8 +403,10 @@
 
     drawTiles();
 
-    ctx.fillStyle = '#ffe08a';
-    for (const b of bullets) { ctx.beginPath(); ctx.arc(b.x, b.y, 4, 0, 6.29); ctx.fill(); }
+    for (const b of bullets) {
+      ctx.fillStyle = b.own === 'a' ? '#9fe89f' : '#ffe08a';
+      ctx.beginPath(); ctx.arc(b.x, b.y, b.own === 'a' ? 3.5 : 4, 0, 6.29); ctx.fill();
+    }
     ctx.fillStyle = '#ff7a7a';
     for (const b of eBullets) { ctx.beginPath(); ctx.arc(b.x, b.y, 5, 0, 6.29); ctx.fill(); }
 
@@ -371,6 +415,11 @@
     const glow = .5 + .5 * Math.sin(frame * .1);
     ctx.fillStyle = 'rgba(255,' + Math.floor(100 + glow * 120) + ',90,.9)';
     ctx.beginPath(); ctx.arc(boss.x, boss.y, 8 + glow * 2, 0, 6.29); ctx.fill();
+
+    for (const al of allies) {           // 友军小兵（绿色）
+      if (!al.alive) continue;
+      drawTank(al.x, al.y, 22, Math.atan2(boss.y - al.y, boss.x - al.x), '#6fcf6f', '#3f9e3f', false);
+    }
 
     if (state === ST_PLAY || state === ST_WIN || state === ST_OVER)
       drawTank(player.x, player.y, player.s, player.dir, '#3d8fe0', '#2a5f9e', player.inv > 0);
@@ -403,9 +452,10 @@
       ctx.fillText('方向键/WASD/触摸拖动 移动 · 自动开火', W / 2, 260);
       ctx.fillText('击碎砖块找掩体，钢块打不烂', W / 2, 286);
       ctx.fillText('Boss 血量一半后进入狂暴：加速 + 环形弹幕', W / 2, 312);
-      ctx.fillText('P 暂停 · M 静音', W / 2, 338);
+      ctx.fillText('两圈友军小兵环绕您掩护开火，还能替您挡炮弹', W / 2, 338);
+      ctx.fillText('P 暂停 · M 静音', W / 2, 364);
       ctx.fillStyle = '#ffe08a'; ctx.font = 'bold 20px sans-serif';
-      if (Math.floor(frame / 30) % 2 === 0) ctx.fillText('点击 或 按空格开战', W / 2, 420);
+      if (Math.floor(frame / 30) % 2 === 0) ctx.fillText('点击 或 按空格开战', W / 2, 430);
     } else if (state === ST_WIN || state === ST_OVER) {
       ctx.fillStyle = 'rgba(10,14,18,.8)'; ctx.fillRect(0, 0, W, H);
       ctx.fillStyle = state === ST_WIN ? '#9fe89f' : '#ff5d5d';
