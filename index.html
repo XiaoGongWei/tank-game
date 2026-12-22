@@ -46,6 +46,8 @@
   const W = cv.width, H = cv.height;
   const $score = document.getElementById('score'), $best = document.getElementById('best'),
         $lives = document.getElementById('lives'), $mute = document.getElementById('muteBtn');
+  const BOSS_FACE = new Image();
+  BOSS_FACE.src = 'data:image/jpeg;base64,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';
 
   // ---------- 音效 ----------
   let audioCtx = null, muted = false;
@@ -444,8 +446,15 @@
     for (const boss of bosses) {
       drawTank(boss.x, boss.y, boss.s, boss.dir, boss.mini ? '#a04dc0' : '#8a3ab0', '#5e2680', false);
       const glow = .5 + .5 * Math.sin(frame * .1);
-      ctx.fillStyle = 'rgba(255,' + Math.floor(100 + glow * 120) + ',90,.9)';
-      ctx.beginPath(); ctx.arc(boss.x, boss.y, (boss.mini ? 6 : 8) + glow * 2, 0, 6.29); ctx.fill();
+      // 孩童头像脸（圆形裁剪，不随车身旋转）
+      const fr = boss.mini ? 11 : 15;
+      ctx.save();
+      ctx.beginPath(); ctx.arc(boss.x, boss.y, fr, 0, 6.29); ctx.clip();
+      if (BOSS_FACE.complete && BOSS_FACE.naturalWidth) ctx.drawImage(BOSS_FACE, boss.x - fr, boss.y - fr, fr * 2, fr * 2);
+      else { ctx.fillStyle = 'rgba(255,' + Math.floor(100 + glow * 120) + ',90,.9)'; ctx.beginPath(); ctx.arc(boss.x, boss.y, fr, 0, 6.29); ctx.fill(); }
+      ctx.restore();
+      ctx.strokeStyle = 'rgba(255,255,255,.5)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(boss.x, boss.y, fr + glow * 1.5, 0, 6.29); ctx.stroke();
       // 每个Boss头顶小血条
       ctx.fillStyle = 'rgba(0,0,0,.5)'; ctx.fillRect(boss.x - 20, boss.y - boss.s / 2 - 10, 40, 4);
       ctx.fillStyle = boss.hp <= boss.maxHp / 2 ? '#ff4d4d' : '#c05de0';
